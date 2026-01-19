@@ -1,15 +1,13 @@
 using Document_Converter.Interfaces;
 using Document_Converter.Models;
-using Syncfusion.DocIO;
-using Syncfusion.DocIO.DLS;
-using Syncfusion.DocIORenderer;
-using Syncfusion.Pdf;
+using Spire.Doc;
 
 namespace Document_Converter.Services;
 
 /// <summary>
 /// Service for converting documents between different formats.
-/// Uses Syncfusion DocIO for high-quality Word to PDF conversion.
+/// Uses FreeSpire.Doc for Word to PDF conversion (free, no license required).
+/// Note: Free version has limits of 500 paragraphs and 25 tables per document.
 /// </summary>
 public class DocumentConverterService : IDocumentConverterService
 {
@@ -109,18 +107,13 @@ public class DocumentConverterService : IDocumentConverterService
     {
         return await Task.Run(() =>
         {
-            // Load the Word document
-            using var document = new WordDocument(inputStream, FormatType.Automatic);
+            // Load the Word document using Spire.Doc
+            var document = new Document();
+            document.LoadFromStream(inputStream, FileFormat.Auto);
 
-            // Create a DocIORenderer instance for Word to PDF conversion
-            using var renderer = new DocIORenderer();
-
-            // Convert Word document to PDF
-            using var pdfDocument = renderer.ConvertToPDF(document);
-
-            // Save PDF to memory stream
+            // Save as PDF to memory stream
             using var outputStream = new MemoryStream();
-            pdfDocument.Save(outputStream);
+            document.SaveToStream(outputStream, FileFormat.PDF);
 
             return outputStream.ToArray();
         });

@@ -9,7 +9,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.2" />
-    <PackageReference Include="Syncfusion.DocIORenderer.Net.Core" Version="28.1.33" />
+    <PackageReference Include="FreeSpire.Doc" Version="12.2.0" />
   </ItemGroup>
 
   <ItemGroup>

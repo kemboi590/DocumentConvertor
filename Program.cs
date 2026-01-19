@@ -3,13 +3,6 @@ using Document_Converter.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Register Syncfusion license key (get free community license from https://www.syncfusion.com/products/communitylicense)
-var syncfusionLicenseKey = builder.Configuration["Syncfusion:LicenseKey"];
-if (!string.IsNullOrEmpty(syncfusionLicenseKey))
-{
-    Syncfusion.Licensing.SyncfusionLicenseProvider.RegisterLicense(syncfusionLicenseKey);
-}
-
 // Add services to the container.
 builder.Services.AddControllers();
 
