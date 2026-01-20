@@ -1,12 +1,14 @@
 using Document_Converter.Interfaces;
 using Document_Converter.Models;
 using Spire.Doc;
+using Spire.Pdf;
+using System.Text;
 
 namespace Document_Converter.Services;
 
 /// <summary>
 /// Service for converting documents between different formats.
-/// Uses FreeSpire.Doc for Word to PDF conversion (free, no license required).
+/// Uses FreeSpire.Doc for Word to PDF and PDF to Word conversion (free, no license required).
 /// Note: Free version has limits of 500 paragraphs and 25 tables per document.
 /// </summary>
 public class DocumentConverterService : IDocumentConverterService
@@ -15,12 +17,12 @@ public class DocumentConverterService : IDocumentConverterService
 
     private static readonly HashSet<string> _supportedSourceFormats = new(StringComparer.OrdinalIgnoreCase)
     {
-        "docx", "doc"
+        "docx", "doc", "pdf"
     };
 
     private static readonly HashSet<string> _supportedTargetFormats = new(StringComparer.OrdinalIgnoreCase)
     {
-        "pdf"
+        "pdf", "docx", "doc"
     };
 
     public IEnumerable<string> SupportedSourceFormats => _supportedSourceFormats;
@@ -33,8 +35,23 @@ public class DocumentConverterService : IDocumentConverterService
 
     public bool SupportsConversion(string sourceFormat, string targetFormat)
     {
-        return _supportedSourceFormats.Contains(sourceFormat)
-            && _supportedTargetFormats.Contains(targetFormat);
+        // Word to PDF
+        if ((sourceFormat.Equals("docx", StringComparison.OrdinalIgnoreCase) ||
+             sourceFormat.Equals("doc", StringComparison.OrdinalIgnoreCase)) &&
+            targetFormat.Equals("pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // PDF to Word
+        if (sourceFormat.Equals("pdf", StringComparison.OrdinalIgnoreCase) &&
+            (targetFormat.Equals("docx", StringComparison.OrdinalIgnoreCase) ||
+             targetFormat.Equals("doc", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        return false;
     }
 
     public async Task<ConversionResult> ConvertAsync(ConversionRequest request)
@@ -56,16 +73,42 @@ public class DocumentConverterService : IDocumentConverterService
             await request.File.CopyToAsync(inputStream);
             inputStream.Position = 0;
 
-            // Convert the document
-            var pdfBytes = await ConvertWordToPdfAsync(inputStream);
-
-            // Generate output filename
+            // Convert the document based on source and target formats
+            byte[] convertedBytes;
+            string outputFileName;
+            string contentType;
             var originalFileName = Path.GetFileNameWithoutExtension(request.File.FileName);
-            var outputFileName = $"{originalFileName}.pdf";
+            var sourceFormat = Path.GetExtension(request.File.FileName)?.TrimStart('.').ToLowerInvariant() ?? "";
+
+            if (sourceFormat is "docx" or "doc" && request.TargetFormat.Equals("pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                // Word to PDF
+                convertedBytes = await ConvertWordToPdfAsync(inputStream);
+                outputFileName = $"{originalFileName}.pdf";
+                contentType = "application/pdf";
+            }
+            else if (sourceFormat == "pdf" && request.TargetFormat.Equals("docx", StringComparison.OrdinalIgnoreCase))
+            {
+                // PDF to Word (DOCX)
+                convertedBytes = await ConvertPdfToWordAsync(inputStream, Spire.Doc.FileFormat.Docx2016);
+                outputFileName = $"{originalFileName}.docx";
+                contentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            }
+            else if (sourceFormat == "pdf" && request.TargetFormat.Equals("doc", StringComparison.OrdinalIgnoreCase))
+            {
+                // PDF to Word (DOC)
+                convertedBytes = await ConvertPdfToWordAsync(inputStream, Spire.Doc.FileFormat.Doc);
+                outputFileName = $"{originalFileName}.doc";
+                contentType = "application/msword";
+            }
+            else
+            {
+                return ConversionResult.FailureResult($"Conversion from '{sourceFormat}' to '{request.TargetFormat}' is not implemented.");
+            }
 
             _logger.LogInformation("Conversion completed successfully. Output: {FileName}", outputFileName);
 
-            return ConversionResult.SuccessResult(pdfBytes, outputFileName);
+            return ConversionResult.SuccessResult(convertedBytes, outputFileName, contentType);
         }
         catch (Exception ex)
         {
@@ -109,13 +152,55 @@ public class DocumentConverterService : IDocumentConverterService
         {
             // Load the Word document using Spire.Doc
             var document = new Document();
-            document.LoadFromStream(inputStream, FileFormat.Auto);
+            document.LoadFromStream(inputStream, Spire.Doc.FileFormat.Auto);
 
             // Save as PDF to memory stream
             using var outputStream = new MemoryStream();
-            document.SaveToStream(outputStream, FileFormat.PDF);
+            document.SaveToStream(outputStream, Spire.Doc.FileFormat.PDF);
 
             return outputStream.ToArray();
+        });
+    }
+
+    private async Task<byte[]> ConvertPdfToWordAsync(Stream inputStream, Spire.Doc.FileFormat targetFormat)
+    {
+        return await Task.Run(() =>
+        {
+            // Load the PDF document using Spire.PDF
+            var pdfDocument = new PdfDocument();
+            pdfDocument.LoadFromStream(inputStream);
+
+            // Create a temporary file for conversion (Spire.PDF requires file-based conversion)
+            var tempPdfPath = Path.GetTempFileName();
+            var tempDocPath = Path.ChangeExtension(tempPdfPath, targetFormat == Spire.Doc.FileFormat.Docx2016 ? ".docx" : ".doc");
+
+            try
+            {
+                // Save PDF to temp file
+                pdfDocument.SaveToFile(tempPdfPath);
+                pdfDocument.Close();
+
+                // Reload and convert to Word format
+                var pdfDoc = new PdfDocument();
+                pdfDoc.LoadFromFile(tempPdfPath);
+
+                // Convert PDF to DOC/DOCX using Spire.PDF's built-in conversion
+                var pdfTargetFormat = targetFormat == Spire.Doc.FileFormat.Docx2016
+                    ? Spire.Pdf.FileFormat.DOCX
+                    : Spire.Pdf.FileFormat.DOC;
+                pdfDoc.SaveToFile(tempDocPath, pdfTargetFormat);
+                pdfDoc.Close();
+
+                // Read the converted file
+                var result = File.ReadAllBytes(tempDocPath);
+                return result;
+            }
+            finally
+            {
+                // Clean up temp files
+                if (File.Exists(tempPdfPath)) File.Delete(tempPdfPath);
+                if (File.Exists(tempDocPath)) File.Delete(tempDocPath);
+            }
         });
     }
 }
